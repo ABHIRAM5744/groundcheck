@@ -152,7 +152,7 @@ def main(argv=None) -> int:
     sub.add_parser("stress", help="mutate correct answers and count how many are caught")
 
     s = sub.add_parser("serve", help="local web page")
-    s.add_argument("--port", type=int, default=8080)
+    s.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8080)))
     s.add_argument("--host", default="127.0.0.1", help="use 0.0.0.0 to allow other devices on your network")
     s.add_argument("--db", help="library/history database (default ~/.groundcheck/groundcheck.db; ':memory:' = keep nothing)")
     s.add_argument("--open", action="store_true", help="open the app in your browser")
@@ -162,6 +162,10 @@ def main(argv=None) -> int:
     s.add_argument("--allow-host", action="append", default=[], help="extra host name allowed in requests, e.g. my-pc.local")
     s.add_argument("--cert", help="TLS certificate file (PEM) to serve over HTTPS")
     s.add_argument("--key", help="TLS private key file (PEM)")
+    s.add_argument("--public", action="store_true", help="open to anyone (for hosting a demo): no access key, a private "
+                                                         "workspace per visitor, storage limits")
+    s.add_argument("--behind-proxy", action="store_true", help="running behind a hosting proxy that terminates HTTPS "
+                                                               "(trust X-Forwarded-For / X-Forwarded-Proto)")
 
     args = ap.parse_args(argv)
 
@@ -191,8 +195,10 @@ def _run(args) -> int:
         if bool(args.cert) != bool(args.key):
             print("error: --cert and --key go together", file=sys.stderr)
             return 2
+        hosts = args.allow_host + [os.environ.get("RENDER_EXTERNAL_HOSTNAME", "")]
         serve(args.port, args.host, args.db, args.open, auth=True if args.auth or args.token else None,
-              token=args.token, allowed_hosts=args.allow_host, cert=args.cert, key=args.key)
+              token=args.token, allowed_hosts=hosts, cert=args.cert, key=args.key,
+              public=args.public, behind_proxy=args.behind_proxy)
         return 0
 
     # default: demo

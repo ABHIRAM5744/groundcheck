@@ -81,9 +81,13 @@ class SecurityConfig:
     rate: float = 40.0                          # requests per second per address (sustained)
     burst: float = 200.0
     max_inflight: int = 64
+    public: bool = False                        # open to anyone; every visitor gets a private workspace
+    behind_proxy: bool = False                  # trust X-Forwarded-For / -Proto from a hosting proxy (Render)
 
     def __post_init__(self):
-        if self.auth is None:
+        if self.public:
+            self.auth = False
+        elif self.auth is None:
             self.auth = not is_loopback(self.bind_host)
         if self.auth and not self.token:
             self.token = secrets.token_urlsafe(18)
@@ -194,11 +198,11 @@ def host_allowed(cfg: SecurityConfig, host_header: str | None) -> bool:
     return cfg.any_host or name in cfg.allowed_hosts or name.strip("[]") in cfg.allowed_hosts
 
 
-def same_origin(cfg: SecurityConfig, headers) -> bool:
+def same_origin(cfg: SecurityConfig, headers, https: bool | None = None) -> bool:
     """For state-changing requests from browsers. Non-browser clients send neither header."""
     origin = headers.get("Origin")
     if origin:
-        scheme = "https" if cfg.tls else "http"
+        scheme = "https" if (cfg.tls if https is None else https) else "http"
         return origin.lower() == f"{scheme}://{(headers.get('Host') or '').lower()}"
     site = headers.get("Sec-Fetch-Site")
     if site:

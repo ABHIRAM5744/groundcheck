@@ -1,0 +1,15 @@
+# Render Blueprint: the full GroundCheck server as a public demo.
+# Every visitor gets a private workspace; idle workspaces are deleted after a day.
+# The free plan's disk is temporary, so demo data is also cleared when the service restarts.
+services:
+  - type: web
+    name: groundcheck
+    runtime: python
+    plan: free
+    buildCommand: python --version   # no dependencies to install: standard library only
+    startCommand: python -m groundcheck serve --host 0.0.0.0 --public --behind-proxy --db /tmp/groundcheck.db
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.10

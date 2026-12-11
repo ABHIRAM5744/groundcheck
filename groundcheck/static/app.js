@@ -722,6 +722,7 @@ async function viewQuality() {
     const h = await api("/api/health");
     if (h.auth && !h.signed_in) { location.replace("/login"); return; }
     $("#health").textContent = h.browser ? `Version ${h.version}. Runs in your browser; nothing is uploaded.`
+      : h.public ? `Version ${h.version}. Public demo: your documents are visible only to you and are deleted after a day without use.`
       : `Version ${h.version}. ${h.auth ? "Protected by an access key" + (h.tls ? " over HTTPS" : "") + "." : "Runs on this computer; nothing is sent anywhere."}`;
     if (h.auth) {
       const out = document.createElement("button");

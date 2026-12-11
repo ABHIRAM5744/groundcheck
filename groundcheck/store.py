@@ -26,7 +26,17 @@ CREATE TABLE IF NOT EXISTS checks (
 CREATE INDEX IF NOT EXISTS checks_ts ON checks (ts DESC);
 """
 
+# Each document and check belongs to a workspace. On your own computer there is one ("local");
+# a public server gives every visitor a private one (see server.py, --public).
+MIGRATIONS = [
+    "ALTER TABLE documents ADD COLUMN workspace TEXT NOT NULL DEFAULT 'local'",
+    "ALTER TABLE checks ADD COLUMN workspace TEXT NOT NULL DEFAULT 'local'",
+    "CREATE INDEX IF NOT EXISTS documents_ws ON documents (workspace)",
+    "CREATE INDEX IF NOT EXISTS checks_ws ON checks (workspace, ts DESC)",
+]
+
 DOC_META = "id, name, kind, words, pages, warning, size, added"
+LOCAL = "local"
 
 
 def default_path() -> str:
@@ -60,6 +70,12 @@ class Store:
         self.lock = threading.Lock()
         with self.lock:
             self.db.executescript(SCHEMA)
+            for table in ("documents", "checks"):                    # upgrade older databases
+                if "workspace" not in {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}:
+                    self.db.execute(f"ALTER TABLE {table} ADD COLUMN workspace TEXT NOT NULL DEFAULT 'local'")
+            for sql in MIGRATIONS:
+                if sql.startswith("CREATE INDEX"):
+                    self.db.execute(sql)
             self.db.commit()
 
     def close(self) -> None:
@@ -82,40 +98,53 @@ class Store:
 
     # ------------------------------------------------------------ documents
 
-    def add_document(self, doc, size: int | None = None) -> dict:
+    def add_document(self, doc, size: int | None = None, ws: str = LOCAL) -> dict:
         row = {"id": _id(), "name": doc.name, "kind": doc.kind, "words": doc.words, "pages": doc.pages,
                "warning": getattr(doc, "warning", None), "size": size if size is not None else len(doc.text.encode()),
-               "text": doc.text, "added": time.time()}
-        self._run("INSERT INTO documents VALUES (:id, :name, :kind, :words, :pages, :warning, :size, :text, :added)", row)
-        return {k: v for k, v in row.items() if k != "text"}
+               "text": doc.text, "added": time.time(), "workspace": ws}
+        self._run("INSERT INTO documents (id, name, kind, words, pages, warning, size, text, added, workspace) "
+                  "VALUES (:id, :name, :kind, :words, :pages, :warning, :size, :text, :added, :workspace)", row)
+        return {k: v for k, v in row.items() if k not in ("text", "workspace")}
 
-    def documents(self) -> list:
-        return self._all(f"SELECT {DOC_META} FROM documents ORDER BY added")
+    def documents(self, ws: str = LOCAL) -> list:
+        return self._all(f"SELECT {DOC_META} FROM documents WHERE workspace = ? ORDER BY added", (ws,))
 
-    def document(self, doc_id: str):
-        return self._one("SELECT * FROM documents WHERE id = ?", (doc_id,))
+    def usage(self, ws: str = LOCAL) -> dict:
+        r = self._one("SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(text)), 0) AS chars FROM documents WHERE workspace = ?", (ws,))
+        return {"documents": r["n"], "chars": r["chars"]}
 
-    def documents_by_ids(self, ids: list) -> list:
-        found = {d["id"]: d for d in (self.document(i) for i in ids) if d}
+    def document(self, doc_id: str, ws: str = LOCAL):
+        r = self._one("SELECT * FROM documents WHERE id = ? AND workspace = ?", (doc_id, ws))
+        if r:
+            r.pop("workspace", None)
+        return r
+
+    def documents_by_ids(self, ids: list, ws: str = LOCAL) -> list:
+        found = {d["id"]: d for d in (self.document(i, ws) for i in ids) if d}
         missing = [i for i in ids if i not in found]
         if missing:
             raise KeyError(f"unknown document id(s): {', '.join(missing)}")
         return [found[i] for i in ids]
 
-    def delete_document(self, doc_id: str) -> bool:
-        return self._run("DELETE FROM documents WHERE id = ?", (doc_id,)) > 0
+    def delete_document(self, doc_id: str, ws: str = LOCAL) -> bool:
+        return self._run("DELETE FROM documents WHERE id = ? AND workspace = ?", (doc_id, ws)) > 0
 
     # ------------------------------------------------------------ history
 
-    def add_check(self, mode: str, sources: list, answer: str, report: dict, ms: float | None = None) -> str:
+    def add_check(self, mode: str, sources: list, answer: str, report: dict, ms: float | None = None,
+                  ws: str = LOCAL, keep: int | None = None) -> str:
         cid = _id()
-        self._run("INSERT INTO checks VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        self._run("INSERT INTO checks (id, ts, mode, sources, answer, passed, overall, counts, report, ms, workspace) "
+                  "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                   (cid, time.time(), mode, json.dumps(sources), answer, int(report["gate"]["pass"]),
-                   report["overall"], json.dumps(report["counts"]), json.dumps(report), ms))
+                   report["overall"], json.dumps(report["counts"]), json.dumps(report), ms, ws))
+        if keep:                                                  # public servers keep only recent history
+            self._run("DELETE FROM checks WHERE workspace = ? AND id NOT IN "
+                      "(SELECT id FROM checks WHERE workspace = ? ORDER BY ts DESC LIMIT ?)", (ws, ws, keep))
         return cid
 
-    def checks(self, limit: int = 50, offset: int = 0, query: str = "", outcome: str = "") -> dict:
-        where, args = [], []
+    def checks(self, limit: int = 50, offset: int = 0, query: str = "", outcome: str = "", ws: str = LOCAL) -> dict:
+        where, args = ["workspace = ?"], [ws]
         if query:
             where.append("(answer LIKE ? ESCAPE '\\' OR sources LIKE ? ESCAPE '\\')")
             args += [_like(query[:200]), _like(query[:200])]
@@ -130,23 +159,36 @@ class Store:
             r["sources"], r["counts"], r["passed"] = json.loads(r["sources"]), json.loads(r["counts"]), bool(r["passed"])
         return {"total": total, "items": rows}
 
-    def check(self, check_id: str):
-        r = self._one("SELECT * FROM checks WHERE id = ?", (check_id,))
+    def check(self, check_id: str, ws: str = LOCAL):
+        r = self._one("SELECT * FROM checks WHERE id = ? AND workspace = ?", (check_id, ws))
         if r:
+            r.pop("workspace", None)
             r["sources"], r["report"], r["counts"] = json.loads(r["sources"]), json.loads(r["report"]), json.loads(r["counts"])
             r["passed"] = bool(r["passed"])
         return r
 
-    def delete_check(self, check_id: str) -> bool:
-        return self._run("DELETE FROM checks WHERE id = ?", (check_id,)) > 0
+    def delete_check(self, check_id: str, ws: str = LOCAL) -> bool:
+        return self._run("DELETE FROM checks WHERE id = ? AND workspace = ?", (check_id, ws)) > 0
 
-    def clear_history(self) -> int:
-        return self._run("DELETE FROM checks")
+    def clear_history(self, ws: str = LOCAL) -> int:
+        return self._run("DELETE FROM checks WHERE workspace = ?", (ws,))
+
+    def forget_idle_workspaces(self, older_than: float) -> int:
+        """Public servers: delete workspaces nobody has touched for a while."""
+        cutoff = time.time() - older_than
+        stale = [r["workspace"] for r in self._all(
+            "SELECT workspace FROM (SELECT workspace, MAX(added) AS t FROM documents GROUP BY workspace "
+            "UNION ALL SELECT workspace, MAX(ts) AS t FROM checks GROUP BY workspace) "
+            "GROUP BY workspace HAVING MAX(t) < ? AND workspace != 'local'", (cutoff,))]
+        for w in stale:
+            self._run("DELETE FROM documents WHERE workspace = ?", (w,))
+            self._run("DELETE FROM checks WHERE workspace = ?", (w,))
+        return len(stale)
 
     # ------------------------------------------------------------ stats
 
-    def stats(self, days: int = 14) -> dict:
-        rows = self._all("SELECT ts, passed, counts, report FROM checks ORDER BY ts")
+    def stats(self, days: int = 14, ws: str = LOCAL) -> dict:
+        rows = self._all("SELECT ts, passed, counts, report FROM checks WHERE workspace = ? ORDER BY ts", (ws,))
         verdicts, hot, claims = Counter(), Counter(), 0
         per_day = {}
         for r in rows:
@@ -171,5 +213,5 @@ class Store:
             "verdicts": {k: verdicts.get(k, 0) for k in ("supported", "partially_supported", "unsupported", "contradicted")},
             "per_day": series,
             "most_contradicted": [{"evidence": e, "source": s, "count": n} for (e, s), n in hot.most_common(6)],
-            "documents": self._one("SELECT COUNT(*) AS n FROM documents")["n"],
+            "documents": self._one("SELECT COUNT(*) AS n FROM documents WHERE workspace = ?", (ws,))["n"],
         }

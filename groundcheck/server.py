@@ -63,6 +63,9 @@ MAX_LIVE_SESSIONS = 200
 MAX_ANSWER = 200_000          # characters
 MAX_ITEMS = 50                # documents per request, required facts, speakers
 MAX_STREAM_SECONDS = 600
+WORKSPACE_COOKIE = "gc_ws"
+PUBLIC_LIMITS = {"documents": 25, "chars": 5_000_000, "history": 200, "batch": 500}
+IDLE_WORKSPACE = 24 * 3600            # public servers forget a workspace after a day without use
 PUBLIC_PATHS = {"/login", "/login.js", "/app.css", "/api/login", "/api/health", "/favicon.ico"}
 COSTS = {"/api/documents": 10, "/api/extract": 10, "/api/batch": 20, "/api/stream": 5, "/api/quality": 5}
 TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -101,15 +104,44 @@ class Handler(BaseHTTPRequestHandler):
 
     @property
     def addr(self) -> str:
+        if self.sec.behind_proxy and self.headers.get("X-Forwarded-For"):
+            return self.headers["X-Forwarded-For"].split(",")[0].strip()[:64]
         return self.client_address[0] if self.client_address else "?"
+
+    @property
+    def https(self) -> bool:
+        if self.sec.behind_proxy:
+            return (self.headers.get("X-Forwarded-Proto") or "").lower() == "https"
+        return self.sec.tls
+
+    def _workspace(self) -> str:
+        """'local' on your own computer; on a public server, a private workspace per visitor (cookie)."""
+        self._set_ws = None
+        if not self.sec.public:
+            return "local"
+        ws = parse_cookies(self.headers.get("Cookie")).get(WORKSPACE_COOKIE, "")
+        if re.fullmatch(r"[0-9a-f]{32}", ws):
+            return ws
+        ws = secrets.token_hex(16)
+        self._set_ws = ws
+        self.store.add_document(load_path(DATA / "policy.txt"), ws=ws)      # every new visitor starts with the sample
+        now = time.time()
+        if now - getattr(self.server, "last_sweep", 0) > 600:
+            self.server.last_sweep = now
+            self.store.forget_idle_workspaces(IDLE_WORKSPACE)
+        return ws
 
     # ------------------------------------------------------------ plumbing
 
     def end_headers(self) -> None:
         for k, v in BASE_HEADERS.items():
             self.send_header(k, v)
-        if self.sec.tls:
+        if self.https:
             self.send_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+        if getattr(self, "_set_ws", None):
+            self.send_header("Set-Cookie", f"{WORKSPACE_COOKIE}={self._set_ws}; Path=/; HttpOnly; SameSite=Lax; "
+                                           f"Max-Age={30 * 86400}" + ("; Secure" if self.https else ""))
+            self._set_ws = None
         super().end_headers()
 
     def _send(self, status: int, body: bytes, ctype: str, headers: dict | None = None) -> None:
@@ -154,7 +186,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _gate(self, method: str, path: str) -> bool:
         """Run every security control; reply and return False when the request is refused."""
-        if not host_allowed(self.sec, self.headers.get("Host")):
+        if path != "/api/health" and not host_allowed(self.sec, self.headers.get("Host")):   # health: for hosting probes
             audit("blocked unknown Host", self.addr, repr(self.headers.get("Host")))
             self._json(421, {"error": "unknown host name"})
             return False
@@ -170,7 +202,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(303, b"", "text/plain", {"Location": "/login"})
             return False
         if method in ("POST", "DELETE"):
-            if not same_origin(self.sec, self.headers):
+            if not same_origin(self.sec, self.headers, self.https):
                 audit("blocked cross-site request", self.addr, f"{method} {path} origin={self.headers.get('Origin')}")
                 self._json(403, {"error": "cross-site requests are not allowed"})
                 return False
@@ -182,9 +214,11 @@ class Handler(BaseHTTPRequestHandler):
     def _route(self, method: str) -> None:
         url = urlparse(self.path)
         self.query = {k: v[-1] for k, v in parse_qs(url.query).items()}
+        self._set_ws = None
         try:
             if not self._gate(method, url.path):
                 return
+            self.ws = self._workspace()
             for pattern, verb, fn in ROUTES:
                 m = re.fullmatch(pattern, url.path)
                 if m and verb == method:
@@ -235,7 +269,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, f"at most {MAX_ITEMS} documents per request")
         if ids:
             try:
-                return [(d["name"], d["text"]) for d in self.store.documents_by_ids([str(i) for i in ids])]
+                return [(d["name"], d["text"]) for d in self.store.documents_by_ids([str(i) for i in ids], self.ws)]
             except KeyError as exc:
                 raise ApiError(404, str(exc).strip("'\"")) from exc
         docs = body.get("documents")
@@ -285,7 +319,17 @@ class Handler(BaseHTTPRequestHandler):
     # ------------------------------------------------------------ documents
 
     def get_documents(self):
-        self._json(200, {"documents": self.store.documents()})
+        self._json(200, {"documents": self.store.documents(self.ws)})
+
+    def _room(self, chars: int) -> None:
+        """Public servers: each visitor's workspace has a size limit."""
+        if not self.sec.public:
+            return
+        use = self.store.usage(self.ws)
+        if use["documents"] >= PUBLIC_LIMITS["documents"]:
+            raise ApiError(413, f"this demo keeps at most {PUBLIC_LIMITS['documents']} documents per visitor; delete some first")
+        if use["chars"] + chars > PUBLIC_LIMITS["chars"]:
+            raise ApiError(413, "this demo's storage for your documents is full; delete some first")
 
     def post_documents(self):
         body = self._body(MAX_UPLOAD_BODY)
@@ -296,19 +340,28 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(400, "the pasted text is empty")
             if len(text) > 5_000_000:
                 raise ApiError(413, "the pasted text is too long")
-            out.append(self.store.add_document(Document(safe_name(str(body.get("name") or "Pasted text")), text, "text")))
+            self._room(len(text))
+            out.append(self.store.add_document(Document(safe_name(str(body.get("name") or "Pasted text")), text, "text"),
+                                               ws=self.ws))
         for name, raw, doc, err in self._files(body):
-            out.append({"name": name, "error": err} if err else self.store.add_document(doc, len(raw)))
+            if err:
+                out.append({"name": name, "error": err})
+                continue
+            try:
+                self._room(len(doc.text))
+                out.append(self.store.add_document(doc, len(raw), ws=self.ws))
+            except ApiError as exc:
+                out.append({"name": name, "error": str(exc)})
         self._json(201, {"documents": out})
 
     def get_document(self, doc_id):
-        d = self.store.document(doc_id)
+        d = self.store.document(doc_id, self.ws)
         if not d:
             raise ApiError(404, "document not found")
         self._json(200, d)
 
     def delete_document(self, doc_id):
-        if not self.store.delete_document(doc_id):
+        if not self.store.delete_document(doc_id, self.ws):
             raise ApiError(404, "document not found")
         self._json(200, {"deleted": doc_id})
 
@@ -337,7 +390,8 @@ class Handler(BaseHTTPRequestHandler):
             report = check(sources, answer, required, gate=gate)
         report["ms"] = round((time.perf_counter() - t0) * 1000, 2)
         if body.get("save") and report["claims"]:
-            report["history_id"] = self.store.add_check("check", [n for n, _ in sources], answer, report, report["ms"])
+            report["history_id"] = self.store.add_check("check", [n for n, _ in sources], answer, report, report["ms"],
+                                                        ws=self.ws, keep=self._keep)
         self._json(200, report)
 
     def post_stream(self):
@@ -374,9 +428,13 @@ class Handler(BaseHTTPRequestHandler):
         if body.get("save", True) and summary["claims"]:
             summary["history_id"] = self.store.add_check(
                 "stream", [n for n, _ in sources], answer, {k: v for k, v in summary.items() if k != "type"},
-                round((time.perf_counter() - t0) * 1000, 1))
+                round((time.perf_counter() - t0) * 1000, 1), ws=self.ws, keep=self._keep)
         for ev in events:
             emit(ev["type"], {**ev, "t": round(time.perf_counter() - t0, 3)})
+
+    @property
+    def _keep(self):
+        return PUBLIC_LIMITS["history"] if self.sec.public else None
 
     def post_batch(self):
         body = self._body(MAX_UPLOAD_BODY)
@@ -397,6 +455,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise BatchError("no answers to check")
         except (BatchError, binascii.Error) as exc:
             raise ApiError(400, str(exc)) from exc
+        if self.sec.public and len(items) > PUBLIC_LIMITS["batch"]:
+            raise ApiError(413, f"this demo checks at most {PUBLIC_LIMITS['batch']} answers per batch")
         result = run_batch(sources, items, required, gate)
         result["sources"] = [n for n, _ in sources]
         self._json(200, result)
@@ -444,24 +504,24 @@ class Handler(BaseHTTPRequestHandler):
     def get_history(self):
         q = self.query
         self._json(200, self.store.checks(limit=min(int(q.get("limit", 50)), 500), offset=int(q.get("offset", 0)),
-                                          query=q.get("q", ""), outcome=q.get("outcome", "")))
+                                          query=q.get("q", ""), outcome=q.get("outcome", ""), ws=self.ws))
 
     def get_history_item(self, cid):
-        r = self.store.check(cid)
+        r = self.store.check(cid, self.ws)
         if not r:
             raise ApiError(404, "check not found")
         self._json(200, r)
 
     def delete_history_item(self, cid):
-        if not self.store.delete_check(cid):
+        if not self.store.delete_check(cid, self.ws):
             raise ApiError(404, "check not found")
         self._json(200, {"deleted": cid})
 
     def delete_history(self):
-        self._json(200, {"deleted": self.store.clear_history()})
+        self._json(200, {"deleted": self.store.clear_history(self.ws)})
 
     def get_stats(self):
-        self._json(200, self.store.stats())
+        self._json(200, self.store.stats(ws=self.ws))
 
     def get_quality(self):
         self._json(200, quality())
@@ -477,7 +537,7 @@ class Handler(BaseHTTPRequestHandler):
     def get_health(self):
         out = {"ok": True, "auth": self.sec.auth}
         if self._authorized():
-            out.update(version=__version__, signed_in=True, tls=self.sec.tls)
+            out.update(version=__version__, signed_in=True, tls=self.https, public=self.sec.public)
         self._json(200, out)
 
     def post_login(self):
@@ -493,7 +553,7 @@ class Handler(BaseHTTPRequestHandler):
             time.sleep(0.4)                                  # slows guessing further
             raise ApiError(401, "that access key is not right")
         cookie = (f"{SESSION_COOKIE}={self.server.sessions.create()}; Path=/; HttpOnly; SameSite=Strict; "
-                  f"Max-Age={SESSION_TTL}" + ("; Secure" if self.sec.tls else ""))
+                  f"Max-Age={SESSION_TTL}" + ("; Secure" if self.https else ""))
         self._json(200, {"ok": True}, {"Set-Cookie": cookie})
 
     def post_logout(self):
@@ -556,9 +616,10 @@ class Server(ThreadingHTTPServer):
 
 def make_server(port: int = 8080, host: str = "127.0.0.1", db: str | None = None, *, auth: bool | None = None,
                 token: str | None = None, allowed_hosts=(), cert: str | None = None, key: str | None = None,
-                rate: float = 40.0, burst: float = 200.0) -> Server:
+                rate: float = 40.0, burst: float = 200.0, public: bool = False, behind_proxy: bool = False) -> Server:
     cfg = SecurityConfig(bind_host=host, port=port, tls=bool(cert), auth=auth, token=token,
-                         allowed_hosts=set(allowed_hosts), rate=rate, burst=burst)
+                         allowed_hosts={h for h in allowed_hosts if h}, rate=rate, burst=burst,
+                         public=public, behind_proxy=behind_proxy)
     srv = Server((host, port), Handler, cfg)
     if cert:
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -566,7 +627,7 @@ def make_server(port: int = 8080, host: str = "127.0.0.1", db: str | None = None
         ctx.load_cert_chain(cert, key)
         srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
     srv.store = Store(db)
-    if not srv.store.documents():                       # first run: seed the library with the sample policy
+    if not public and not srv.store.documents():        # first run: seed the library with the sample policy
         srv.store.add_document(load_path(DATA / "policy.txt"))
     return srv
 
@@ -587,9 +648,11 @@ def serve(port: int = 8080, host: str = "127.0.0.1", db: str | None = None, open
     url = f"{scheme}://{'127.0.0.1' if host in ('0.0.0.0', '::') else host}:{srv.server_address[1]}"
     print(f"GroundCheck {__version__} running at {url}")
     print(f"Library and history: {srv.store.path}")
+    if cfg.public:
+        print("Public mode: no access key; every visitor gets a private workspace (idle ones are deleted after a day).")
     if cfg.auth:
         print(f"Access key: {cfg.token}    (needed to sign in; set your own with --token or GROUNDCHECK_TOKEN)")
-    if host not in ("127.0.0.1", "localhost", "::1") and not cfg.tls:
+    if host not in ("127.0.0.1", "localhost", "::1") and not cfg.tls and not cfg.behind_proxy:
         print("Warning: reachable from your network without HTTPS. Use --cert and --key to encrypt traffic.",
               file=sys.stderr)
     print("Press Ctrl+C to stop.")
