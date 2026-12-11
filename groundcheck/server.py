@@ -251,6 +251,25 @@ class Handler(BaseHTTPRequestHandler):
     def do_DELETE(self):
         self._route("DELETE")
 
+    def do_OPTIONS(self):                       # no CORS: other sites get no permissions, just the allowed methods
+        self.send_response(204)
+        self.send_header("Allow", "GET, HEAD, POST, DELETE")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def _not_allowed(self):
+        self._json(405, {"error": f"method {self.command} not allowed"})
+
+    do_PUT = do_PATCH = do_TRACE = do_CONNECT = _not_allowed
+
+    def send_error(self, code, message=None, explain=None):
+        """Malformed or unsupported requests get the same safe headers and a plain JSON body."""
+        try:
+            self.close_connection = True
+            self._json(code, {"error": (message or "bad request")[:120]})
+        except OSError:
+            pass
+
     def _static(self, path: str) -> None:
         """Serve only files from a fixed list; a path is never looked up on disk (no traversal possible)."""
         name = {"/": "index.html", "": "index.html", "/login": "login.html"}.get(path, path.lstrip("/"))

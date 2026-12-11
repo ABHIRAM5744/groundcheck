@@ -81,6 +81,17 @@ class TestHeadersAndRequests(unittest.TestCase):
         same = {"Origin": f"http://127.0.0.1:{self.s.port}", "Sec-Fetch-Site": "same-origin"}
         self.assertEqual(self.s.request("POST", "/api/check", body, same)[0], 200)
 
+    def test_other_methods(self):
+        status, h, _ = self.s.request("OPTIONS", "/api/check", headers={"Origin": "https://evil.example"})
+        self.assertEqual(status, 204)
+        self.assertNotIn("Access-Control-Allow-Origin", h)                   # no CORS for anyone
+        for m in ("PUT", "PATCH", "TRACE"):
+            self.assertEqual(self.s.request(m, "/api/documents")[0], 405, m)
+        status, h, data = self.s.request("FOO", "/")
+        self.assertEqual(status, 501)
+        self.assertIn("default-src 'none'", h["Content-Security-Policy"])    # even errors carry the headers
+        self.assertTrue(data.startswith(b"{"))
+
     def test_html_form_posts_refused(self):        # forms can't send JSON, so classic CSRF can't either
         status, _, _ = self.s.request("POST", "/api/documents", "name=x&text=y",
                                       {"Content-Type": "application/x-www-form-urlencoded"})

@@ -2,7 +2,8 @@
 
 **Is this AI answer grounded in the policy, or did the assistant make something up?**
 
-**Live demo: https://abhiram5744.github.io/groundcheck/** (the full app, running in your browser; nothing you add is uploaded)
+**Live server: https://groundcheck-worp.onrender.com** (every feature, including the live API; each visitor gets a private workspace)
+**Live demo without a server: https://abhiram5744.github.io/groundcheck/** (runs in your browser; nothing you add is uploaded)
 
 GroundCheck checks what a support assistant (or a human agent on a call) says against your own documents: policies, FAQs, scripts. Every claim gets a verdict, the exact sentence of evidence, the file it came from, and a plain-English reason. A pass/fail gate decides whether the answer is safe to send.
 
@@ -16,7 +17,7 @@ No paid API, no model, no dependencies: Python 3.10+ standard library only. It r
 
 ```bash
 python -m groundcheck serve --open     # the app, at http://127.0.0.1:8080
-python -m unittest                     # 98 tests
+python -m unittest                     # 107 tests
 ```
 On Windows use `py` instead of `python` if needed. The first run puts a sample returns policy in your library.
 
@@ -34,9 +35,11 @@ On Windows use `py` instead of `python` if needed. The first run puts a sample r
 
 ![Batch: eight support tickets, with the policy lines the bot gets wrong most](docs/batch.png)
 
-## Live demo
+## Live versions
 
-https://abhiram5744.github.io/groundcheck/ is the same app, deployed to GitHub Pages on every push. There is no server: `site/backend.js` loads Python in the browser with [Pyodide](https://pyodide.org) and runs the real `groundcheck` package, answering the app's API calls through `groundcheck/browser.py`. Your library and history are kept in that browser's local storage, and no document or answer is ever uploaded. The first visit downloads Python once (about 10 MB). Because it runs entirely in the visitor's browser, the server-side controls (access key, rate limits) are not needed there; the page still sets a strict Content-Security-Policy.
+**https://groundcheck-worp.onrender.com** runs the real server on Render's free plan, started from [`render.yaml`](render.yaml) with `serve --public --behind-proxy`. Every feature works there, including the live-session API that a chatbot or call system can push text into, and all of the security controls. Because it is public, there is no access key; instead each visitor gets a **private workspace** (a random, HttpOnly cookie). Other visitors can't see your documents or history (tested in `tests/test_public.py`), and each workspace has storage limits. Idle workspaces are deleted after a day, and the free plan's disk is cleared when the service restarts. The free plan sleeps when unused, so the first visit can take up to a minute to wake it.
+
+**https://abhiram5744.github.io/groundcheck/** is the same app, deployed to GitHub Pages on every push. There is no server: `site/backend.js` loads Python in the browser with [Pyodide](https://pyodide.org) and runs the real `groundcheck` package, answering the app's API calls through `groundcheck/browser.py`. Your library and history are kept in that browser's local storage, and no document or answer is ever uploaded. The first visit downloads Python once (about 10 MB). Because it runs entirely in the visitor's browser, the server-side controls (access key, rate limits) are not needed there; the page still sets a strict Content-Security-Policy.
 
 ## Command line
 
@@ -202,7 +205,7 @@ groundcheck/
   browser.py     the same API answered inside the browser, for the live demo
   __main__.py    CLI: serve, check, watch, eval, stress
 data/            sample policy, answer, call transcript, batch CSV, labelled evaluation set
-tests/           98 tests: rules, every file format, streaming == batch, watch command, every security control,
+tests/           107 tests: rules, every file format, streaming == batch, watch command, every security control,
                  library/history/batch/quality API, and regression guards on held-out quality
 site/            live demo: loads the real Python package with Pyodide (WebAssembly) on GitHub Pages
 docs/            screenshots
