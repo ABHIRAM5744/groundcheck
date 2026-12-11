@@ -29,6 +29,21 @@ class TestContradictions(unittest.TestCase):
         self.assertEqual(c["verdict"], CONTRADICTED)
         self.assertEqual(c["evidence"], "Gift cards and personalised items cannot be returned.")
 
+    def test_opposite_words(self):                    # "used" vs "must be unused"
+        c = first("Used items can be returned as long as you have the receipt.")
+        self.assertEqual(c["verdict"], CONTRADICTED)
+        self.assertIn("unused", c["reason"])
+
+    def test_days_of_the_week(self):                  # the policy covers weekdays only
+        self.assertEqual(verdict("Our support team is available 24/7 by phone."), CONTRADICTED)
+        self.assertEqual(verdict("Phone support runs 9am to 6pm, Monday to Friday."), SUPPORTED)
+
+    def test_price_where_the_policy_says_free(self):
+        self.assertEqual(verdict("Exchanges for damaged items cost $5."), CONTRADICTED)
+
+    def test_wrong_figure_in_loose_wording(self):
+        self.assertEqual(verdict("Refunds go back to your card within 3 business days."), CONTRADICTED)
+
     def test_opposite_limit(self):
         self.assertEqual(verdict("Items can be returned after 30 days of delivery."), CONTRADICTED)
 

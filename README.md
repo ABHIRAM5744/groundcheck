@@ -17,7 +17,7 @@ No paid API, no model, no dependencies: Python 3.10+ standard library only. It r
 
 ```bash
 python -m groundcheck serve --open     # the app, at http://127.0.0.1:8080
-python -m unittest                     # 107 tests
+python -m unittest                     # 112 tests
 ```
 On Windows use `py` instead of `python` if needed. The first run puts a sample returns policy in your library.
 
@@ -137,25 +137,35 @@ Every step can be switched off through `Config`, which is how the ablation below
 
 ## How well it works
 
-`data/labelled.json` has 43 single-claim answers, each labelled by hand. The **dev** split (21) was used while building. The **test** split (22) was written before the checker was ever run on it, and the code was not changed to fix test errors afterwards.
+`data/labelled.json` holds 65 single-claim answers, each labelled by hand. Measuring honestly took two rounds:
 
-**Held-out test split** (`python -m groundcheck eval --split test`):
+- **Round 1.** I built the checker on 21 claims (d01–d21) and held out 22 (t01–t22). It scored 64% exact on them and caught 93% of wrong claims. I then studied its mistakes, so those 22 claims stopped being a fair test and became development data.
+- **Round 2.** Before running anything on them, I wrote 22 **new** claims (t23–t44) as the test set. I measured the old checker on them once (41% exact, 92% caught, 67% precision). Then I added four general rules that had been planned from the round-1 mistakes, and scored the test set once more. Nothing has been tuned against it.
+
+**Held-out test set, round 2** (`python -m groundcheck eval --split test`):
 
 | config | accuracy | macro-F1 | catch rate | precision |
 |---|---|---|---|---|
-| **full** | **64%** | **0.66** | **93%** | **93%** |
-| − synonyms | 55% | 0.59 | 100% | 78% |
-| − units | 64% | 0.64 | 86% | 92% |
-| − comparators | 68% | 0.72 | 93% | 93% |
-| − quantifiers | 59% | 0.61 | 86% | 92% |
-| − windows | 64% | 0.66 | 93% | 93% |
-| baseline (words only) | 59% | 0.61 | 93% | 76% |
+| **full** | **55%** | **0.58** | **92%** | **67%** |
+| − synonyms | 45% | 0.49 | 92% | 63% |
+| − units | 45% | 0.49 | 92% | 67% |
+| − comparators | 50% | 0.57 | 92% | 67% |
+| − quantifiers | 55% | 0.58 | 92% | 67% |
+| − windows | 55% | 0.58 | 92% | 67% |
+| baseline (words only) | 36% | 0.40 | 92% | 63% |
 
-*Catch rate* is the share of wrong claims the gate flags (binary recall). *Precision* is the share of flags that were right. For a pass/fail gate these two matter more than 4-way accuracy, and the full checker gets both to 93%. Plain word overlap catches as much but raises far more false alarms (76% precision).
+*Catch rate* is the share of wrong claims the gate flags. *Precision* is the share of flags that were right. On new wordings it still flags 92% of wrong claims, but only two thirds of its flags are right. False alarms on paraphrases are the main weakness, as described below. On development data the same code gets 91% exact, 100% caught and 96% precision; the gap between the two is the honest measure of how much a hand-written lexicon generalises.
 
-The dev split scores 100% on every metric. That shows the gap between data you build against and data you don't, which is why the test split exists.
+The four round-2 rules lifted exact accuracy on the new claims from 41% to 55%:
 
-**Stress test** (`python -m groundcheck stress`): 17 correct answers, each broken in up to 7 ways.
+| Rule | Example it fixes |
+|---|---|
+| Opposite words | "used items can be returned" vs "items must be **un**used" |
+| Days of the week | "phone support on Saturdays" or "24/7" vs "9am to 6pm on **weekdays**" |
+| Price vs free | "exchanges cost $5" vs "at **no extra cost**" |
+| Wrong figure in loose wording | "refunds go back to your card within **3** business days" vs "**5** business days" |
+
+**Stress test** (`python -m groundcheck stress`): 17 correct development answers, each broken in up to 7 ways.
 
 | mutation | caught |
 |---|---|
@@ -168,16 +178,19 @@ The dev split scores 100% on every metric. That shows the gap between data you b
 | invented promise appended | 17/17 |
 | **total** | **44/45 (98%)** |
 
-The one "miss" is really correct behaviour. Doubling "$75 order" to "$150 order" still qualifies for free shipping over $50, so the gate was right to pass it. The mutation was the thing that was wrong. One original was a false alarm (t14, below).
+The one "miss" is really correct behaviour. Doubling "$75 order" to "$150 order" still qualifies for free shipping over $50, so passing it is right.
 
 ## Where it gets it wrong
 
-These are the 8 errors on the held-out test split, grouped by cause:
+These are the 10 errors on the round-2 test set, grouped by cause:
 
-1. **Rules the policy implies but never states** (5 of 8). "Phone support on Saturdays" is called *supported*, because nothing says weekdays *only*. "24/7 by phone" and "exchanges cost $5" are only *partial*, because the checker doesn't know "no extra cost" rules out $5. "Used items can be returned" isn't recognised as clashing with "must be unused". This is the biggest gap, and it needs reasoning that word-level matching can't do.
-2. **Ambiguous topic** (t03, t20). "Refunds go back to your card within 3 business days" matched too few words to count as on-topic, so the wrong number came out *unsupported* instead of *contradicted*. The answer is still flagged, just with the wrong label.
-3. **Paraphrase the lexicon doesn't cover** (t14). "non-refundable" vs "cannot be returned" is a false alarm.
-4. **Limits stated one way only** (t15). The policy says "before 2pm → same day" and says nothing about after 2pm. The checker reads "after 2pm" as contradicting "before 2pm", which is too strong.
+1. **False alarms on new wordings** (5 of 10). Correct answers phrased in ways the lexicon doesn't know are flagged:
+   - "final sale" and "items must be in their original packaging to be returned" are called *contradicted*, because the exception rule and the negation check over-fire on them.
+   - "may not be refunded", "24 hours a day" and "after we receive the item" come out only *partially* supported.
+   - "the card you paid with" isn't matched to "original payment method", so that claim is *unsupported*.
+2. **Rules the policy implies but never states** (3). "Refunds are paid as store credit" isn't recognised as clashing with "refunds go to the original payment method". "Orders on Sunday ship the same day" and "$8 shipping under $50" are called *contradicted* when the policy is really silent on them.
+3. **A conditional read as universal** (1). "Return shipping is always free" passes, although it's only free over $50.
+4. **Paraphrase of the main subject** (1). "card you paid with" vs "payment method" (also counted above).
 
 Also: the thresholds (50% / 75%) are hard cut-offs; the lexicon is hand-written for this domain; and the labelled set is small and labelled by one person.
 
@@ -205,7 +218,7 @@ groundcheck/
   browser.py     the same API answered inside the browser, for the live demo
   __main__.py    CLI: serve, check, watch, eval, stress
 data/            sample policy, answer, call transcript, batch CSV, labelled evaluation set
-tests/           107 tests: rules, every file format, streaming == batch, watch command, every security control,
+tests/           112 tests: rules, every file format, streaming == batch, watch command, every security control,
                  library/history/batch/quality API, and regression guards on held-out quality
 site/            live demo: loads the real Python package with Pyodide (WebAssembly) on GitHub Pages
 docs/            screenshots

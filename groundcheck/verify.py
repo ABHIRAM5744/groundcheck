@@ -62,6 +62,8 @@ def _merge(a: Unit, b: Unit) -> Unit:
     m.surface = {**b.surface, **a.surface}
     m.quantities = a.quantities + b.quantities
     m.negated = a.negated or b.negated
+    m.days = (a.days or frozenset()) | (b.days or frozenset()) or None
+    m.words = a.words + b.words
     if "limited" in (a.quantifier, b.quantifier):
         m.quantifier = "limited"
         m.quantifier_word = a.quantifier_word if a.quantifier == "limited" else b.quantifier_word
@@ -139,6 +141,14 @@ def _coverage(claim: Unit, unit: Unit) -> float:
     return len(claim.concepts & unit.concepts) / len(claim.concepts)
 
 
+def _day_label(days) -> str:
+    if days == frozenset({"mon", "tue", "wed", "thu", "fri"}):
+        return "weekdays"
+    if days == frozenset({"sat", "sun"}):
+        return "weekends"
+    return ", ".join(sorted(days))
+
+
 def _conflict(a: str | None, b: str | None) -> bool:
     return bool(a and b) and ("le" in (a, b)) and (a != b)
 
@@ -166,6 +176,23 @@ def _compare_quantities(claim: Unit, ref: Unit):
             continue
         contradictions.append(f"'{q.describe()}' but the source says '{', '.join(r.describe() for r in same_kind)}'")
     return contradictions, unverified
+
+
+_NEG_PREFIXES = ("un", "non", "in", "im", "dis")
+
+
+def _antonym(claim: Unit, unit: Unit):
+    """A word in the claim whose negated form is in the source (or the reverse): used / unused."""
+    cw, uw = set(claim.words), set(unit.words)
+    for w in cw:
+        if len(w) < 4:
+            continue
+        for p in _NEG_PREFIXES:
+            if p + w in uw and w not in uw:
+                return w, p + w
+            if w.startswith(p) and len(w) - len(p) >= 4 and w[len(p):] in uw and w not in uw:
+                return w, w[len(p):]
+    return None
 
 
 def check_claim(claim: Unit, ref: Reference) -> Verdict | None:
@@ -208,6 +235,23 @@ def check_claim(claim: Unit, ref: Reference) -> Verdict | None:
     evidence = dict(evidence=best.text, evidence_source=best.source, evidence_span=[best.start, best.end],
                     evidence_sentences=idx)
 
+    # 2a. opposite words: "used items" vs "items must be unused"
+    for j in pool:
+        u = ref.units[j]
+        pair = _antonym(claim, u)
+        if pair and (claim.concepts & u.concepts):
+            return v(CONTRADICTED, f"opposite words: the answer says '{pair[0]}', the source says '{pair[1]}'",
+                     evidence=u.text, evidence_source=u.source, evidence_span=[u.start, u.end], evidence_sentences=[j])
+    # 2b. a wrong figure in a loosely worded claim: one shared word plus the same kind of number
+    if cov < TOPIC_AT and claim.quantities:
+        for j in pool:
+            u = ref.units[j]
+            shared_kind = {q.kind for q in claim.quantities} & {q.kind for q in u.quantities} - {"count"}
+            if shared_kind and claim.concepts & u.concepts:
+                wrong, _ = _compare_quantities(claim, u)
+                if wrong:
+                    return v(CONTRADICTED, "different figure: " + "; ".join(wrong), evidence=u.text,
+                             evidence_source=u.source, evidence_span=[u.start, u.end], evidence_sentences=[j])
     # 2. topic
     if cov < TOPIC_AT:
         doc = len(claim.concepts & ref.vocab) / len(claim.concepts) if claim.concepts else 0.0
@@ -238,6 +282,14 @@ def check_claim(claim: Unit, ref: Reference) -> Verdict | None:
     if claim.quantifier == "universal" and best.quantifier == "limited":
         return v(CONTRADICTED, f"overgeneralises: the answer says '{claim.quantifier_word}', "
                                f"the source says '{best.quantifier_word}'", **evidence)
+    # 4b. days: "on Saturdays" / "24/7" when the source only covers weekdays
+    if claim.days and best.days and claim.days - best.days:
+        extra = sorted(claim.days - best.days, key=["mon", "tue", "wed", "thu", "fri", "sat", "sun"].index)
+        return v(CONTRADICTED, f"the source only covers {_day_label(best.days)}, not {', '.join(extra)}", **evidence)
+    # 4c. cost: the answer names a price where the source says it is free
+    if "fre" not in claim.concepts and "fre" in best.concepts and \
+            any(q.kind == "money" and q.op is None for q in claim.quantities):
+        return v(CONTRADICTED, "the answer names a price, but the source says it is free", **evidence)
     # 5. numbers
     contradictions, unverified = _compare_quantities(claim, best)
     if contradictions:

@@ -57,7 +57,7 @@ MUTATIONS = {f.__name__: f for f in (number_swap, unit_swap, negation_flip, quan
 
 def run(path=None) -> dict:
     reference, items = load(path)
-    seeds = [it["claim"] for it in items if it["label"] == "supported"]
+    seeds = [it["claim"] for it in items if it["label"] == "supported" and it["split"] == "dev"]   # never the test set
     false_alarms = [s for s in seeds if not check(reference, s)["gate"]["pass"]]
     per_type, missed = {}, []
     for name, fn in MUTATIONS.items():

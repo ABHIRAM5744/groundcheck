@@ -134,6 +134,8 @@ class Unit:
     quantifier: str | None = None
     quantifier_word: str | None = None
     source: str | None = None          # file the sentence came from
+    days: frozenset | None = None      # days of the week the sentence talks about, if any
+    words: tuple = ()                  # lower-case word tokens of the original text (for antonym checks)
 
     @property
     def empty(self) -> bool:
@@ -208,12 +210,35 @@ def _quantity(m: re.Match, cfg: Config) -> Quantity:
     return Quantity("count", value, op, m.group(0))
 
 
+WEEKDAYS = frozenset({"mon", "tue", "wed", "thu", "fri"})
+ALL_DAYS = WEEKDAYS | {"sat", "sun"}
+_DAY_WORDS = [
+    (r"\b24\s*/\s*7\b|\baround the clock\b|\bevery day\b|\bdaily\b|\b7 days a week\b|\bseven days a week\b", ALL_DAYS),
+    (r"\bweekends?\b", frozenset({"sat", "sun"})),
+    (r"\bweekdays?\b|\bmon(?:day)?\s*(?:-|to|through|thru)\s*fri(?:day)?\b", WEEKDAYS),
+] + [(rf"\b{d}(?:day)?s?\b" if d != "wed" else r"\bwed(?:nesday)?s?\b", frozenset({d[:3]}))
+     for d in ("mon", "tues", "wednes", "thurs", "fri", "satur", "sun")]
+
+
+def _days(text: str):
+    t, found = text.lower(), set()
+    for pattern, days in _DAY_WORDS:
+        if re.search(pattern, t):
+            found |= days
+            t = re.sub(pattern, " ", t)
+    return frozenset(found) if found else None
+
+
 SPEAKER = re.compile(r"^\s*(?:\[[\d:.]+\]\s*)?([A-Za-z][\w .'-]{0,24}):\s+")   # "Agent: ", "[00:12] Priya: "
 
 
 def analyse(text: str, cfg: Config = FULL, start: int = 0, end: int | None = None) -> Unit:
     unit = Unit(text, start, len(text) if end is None else end)
-    t = normalise(SPEAKER.sub("", text, count=1), cfg)
+    body = SPEAKER.sub("", text, count=1)
+    unit.days = _days(body)
+    unit.words = tuple(re.findall(r"[a-z]+", body.lower()))
+    body = re.sub(r"\b24\s*/\s*7\b", " ", body)                     # counted as days above, not two numbers
+    t = normalise(body, cfg)
 
     spans = []
     for m in QTY_RE.finditer(t):
