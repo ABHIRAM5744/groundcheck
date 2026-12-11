@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval' 'unsafe-eval'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://cdn.jsdelivr.net; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta name="referrer" content="no-referrer">
+<title>GroundCheck: live demo</title>
+<meta name="description" content="Checks an AI answer claim by claim against your policy documents. Runs entirely in your browser.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2316233B'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11' stroke='%2334D1BF' stroke-width='3.2' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="app">
+  <nav class="rail" aria-label="Main">
+    <a class="brand" href="#/check" aria-label="GroundCheck home">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8"/><path d="M9 16.5l4.5 4.5L23 11"/></svg>
+      <span>GroundCheck</span>
+    </a>
+    <a href="#/check" data-view="check"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h11M4 10h16M4 15h9M4 20h12"/><path d="M16 15.5l2 2 4-4"/></svg><span>Check</span></a>
+    <a href="#/library" data-view="library"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 12h7M9 16h7"/></svg><span>Library</span></a>
+    <a href="#/batch" data-view="batch"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 4v16"/></svg><span>Batch</span></a>
+    <a href="#/history" data-view="history"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4h4M12 7v5l3 2"/></svg><span>History</span></a>
+    <a href="#/quality" data-view="quality"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Quality</span></a>
+    <div class="rail-foot" id="health">Runs in your browser. Nothing is uploaded.</div>
+    <a class="rail-src" href="https://github.com/ABHIRAM5744/groundcheck" rel="noopener">Source on GitHub</a>
+  </nav>
+  <main id="view" tabindex="-1"></main>
+</div>
+<div class="boot" id="boot" role="status"><div><svg class="signin-mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8"/><path d="M9 16.5l4.5 4.5L23 11"/></svg>
+  <strong>GroundCheck</strong><span id="bootmsg">Starting…</span><span class="faint">The checker runs inside your browser, so the first visit downloads Python (about 10 MB). Your documents never leave this computer.</span></div></div>
+<div class="dropveil" id="dropveil" hidden><div><strong>Drop to add to your library</strong><span>PDF, Word, Excel, PowerPoint, text, Markdown, HTML, CSV or JSON</span></div></div>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<input type="file" id="filepick" multiple hidden>
+<script src="backend.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

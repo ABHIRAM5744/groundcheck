@@ -2,6 +2,8 @@
 
 **Is this AI answer grounded in the policy, or did the assistant make something up?**
 
+**Live demo: https://abhiram5744.github.io/groundcheck/** (the full app, running in your browser; nothing you add is uploaded)
+
 GroundCheck checks what a support assistant (or a human agent on a call) says against your own documents: policies, FAQs, scripts. Every claim gets a verdict, the exact sentence of evidence, the file it came from, and a plain-English reason. A pass/fail gate decides whether the answer is safe to send.
 
 It is a complete local app: a proof-reading desk with margin notes, a document library, real-time checking of streaming answers and live call transcripts, batch checking of exported conversations, a history dashboard, and a quality page with its own measured accuracy.
@@ -14,7 +16,7 @@ No paid API, no model, no dependencies: Python 3.10+ standard library only. It r
 
 ```bash
 python -m groundcheck serve --open     # the app, at http://127.0.0.1:8080
-python -m unittest                     # 94 tests
+python -m unittest                     # 98 tests
 ```
 On Windows use `py` instead of `python` if needed. The first run puts a sample returns policy in your library.
 
@@ -31,6 +33,10 @@ On Windows use `py` instead of `python` if needed. The first run puts a sample r
 ![Live stream of a call transcript: only the agent's lines are checked, and the gift-card claim is caught as an exception to the 30-day rule](docs/live-stream.png)
 
 ![Batch: eight support tickets, with the policy lines the bot gets wrong most](docs/batch.png)
+
+## Live demo
+
+https://abhiram5744.github.io/groundcheck/ is the same app, deployed to GitHub Pages on every push. There is no server: `site/backend.js` loads Python in the browser with [Pyodide](https://pyodide.org) and runs the real `groundcheck` package, answering the app's API calls through `groundcheck/browser.py`. Your library and history are kept in that browser's local storage, and no document or answer is ever uploaded. The first visit downloads Python once (about 10 MB). Because it runs entirely in the visitor's browser, the server-side controls (access key, rate limits) are not needed there; the page still sets a strict Content-Security-Policy.
 
 ## Command line
 
@@ -193,10 +199,12 @@ groundcheck/
   server.py      web app + JSON / Server-Sent Events API + live sessions
   security.py    headers, host check, CSRF, access key and sessions, rate limiting
   static/        the app (vanilla HTML, CSS, JS; no build step, no external requests)
+  browser.py     the same API answered inside the browser, for the live demo
   __main__.py    CLI: serve, check, watch, eval, stress
 data/            sample policy, answer, call transcript, batch CSV, labelled evaluation set
-tests/           94 tests: rules, every file format, streaming == batch, watch command, every security control,
+tests/           98 tests: rules, every file format, streaming == batch, watch command, every security control,
                  library/history/batch/quality API, and regression guards on held-out quality
+site/            live demo: loads the real Python package with Pyodide (WebAssembly) on GitHub Pages
 docs/            screenshots
 SECURITY.md      threat model and every control
 ```

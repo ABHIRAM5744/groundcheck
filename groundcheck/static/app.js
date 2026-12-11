@@ -721,7 +721,8 @@ async function viewQuality() {
   try {
     const h = await api("/api/health");
     if (h.auth && !h.signed_in) { location.replace("/login"); return; }
-    $("#health").textContent = `Version ${h.version}. ${h.auth ? "Protected by an access key" + (h.tls ? " over HTTPS" : "") + "." : "Runs on this computer; nothing is sent anywhere."}`;
+    $("#health").textContent = h.browser ? `Version ${h.version}. Runs in your browser; nothing is uploaded.`
+      : `Version ${h.version}. ${h.auth ? "Protected by an access key" + (h.tls ? " over HTTPS" : "") + "." : "Runs on this computer; nothing is sent anywhere."}`;
     if (h.auth) {
       const out = document.createElement("button");
       out.className = "rail-out"; out.textContent = "Sign out";
