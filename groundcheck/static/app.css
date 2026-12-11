@@ -53,7 +53,7 @@ main { padding: 26px 32px 48px; min-width: 0; outline: none; }
 @media (max-width: 860px) {
   .app { grid-template-columns: 1fr; background: none; }
   .rail { position: sticky; z-index: 5; height: auto; flex-direction: row; overflow-x: auto; padding: 8px; gap: 4px; }
-  .rail .brand span, .rail-foot { display: none; }
+  .rail .brand span, .rail-foot, .rail-src { display: none !important; }
   .rail .brand { margin: 0 6px 0 0; }
   main { padding: 18px 14px 40px; }
 }
