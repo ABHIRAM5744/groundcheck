@@ -1,0 +1,14 @@
+[project]
+name = "groundcheck"
+version = "3.0.0"
+description = "Check which claims in an AI answer a reference document supports."
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.scripts]
+groundcheck = "groundcheck.__main__:main"
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"

@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
+*.tgz
+*.zip
+*.db
+.DS_Store
+Thumbs.db
+docs/screenshot.png

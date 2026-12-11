@@ -1,0 +1,9 @@
+ticket,customer_question,bot_reply
+T-1001,Can I return my gift card?,"Gift cards cannot be returned, sorry about that."
+T-1002,How long do refunds take?,Refunds are issued to your original payment method within 5 business days after we receive the return.
+T-1003,Is return shipping free?,"Return shipping is free for orders over $30, and we email you a label."
+T-1004,When can I call you?,You can call our support team from 9am to 6pm on weekdays.
+T-1005,How long do I have to return?,All items can be returned within 30 days of delivery for a full refund.
+T-1006,My item arrived broken,Damaged items can be exchanged for a replacement at no extra cost.
+T-1007,Do you price match?,We price-match any competitor within 14 days.
+T-1008,When will my order ship?,Orders placed before 2pm on weekdays are dispatched the same day.

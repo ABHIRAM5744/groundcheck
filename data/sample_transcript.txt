@@ -1,0 +1,8 @@
+[00:02] Customer: Hi, I bought a gift card last week. Can I return it?
+[00:06] Agent: Thanks for calling! Gift cards can be returned within 30 days for a full refund.
+[00:14] Customer: Oh great. And how long does the refund take?
+[00:17] Agent: Refunds are issued to your original payment method within 5 business days after we receive the return.
+[00:25] Customer: Do I have to pay for shipping?
+[00:28] Agent: Return shipping is free for orders over $30, and you can reach us by phone from 9am to 6pm on weekdays.
+[00:37] Customer: Perfect, thank you.
+[00:39] Agent: Happy to help!
