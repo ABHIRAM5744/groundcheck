@@ -6,7 +6,7 @@ GroundCheck checks what a support assistant (or a human agent on a call) says ag
 
 It is a complete local app: a proof-reading desk with margin notes, a document library, real-time checking of streaming answers and live call transcripts, batch checking of exported conversations, a history dashboard, and a quality page with its own measured accuracy.
 
-No paid API, no model, no dependencies: Python 3.9+ standard library only. It runs on your computer, keeps everything in a local SQLite file, takes milliseconds per answer (even against a 120-page PDF), and is fully deterministic. It is **secure by default** (see [Security](#security)).
+No paid API, no model, no dependencies: Python 3.10+ standard library only. It runs on your computer, keeps everything in a local SQLite file, takes milliseconds per answer (even against a 120-page PDF), and is fully deterministic. It is **secure by default** (see [Security](#security)).
 
 ![The check screen: each claim marked like a proof, with the evidence highlighted in the source PDF](docs/check.png)
 

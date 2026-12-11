@@ -30,7 +30,7 @@ Out of scope: an attacker who already controls your user account or machine; phy
 
 **Storage (`store.py`):** SQLite with parameterised queries only. Search escapes `LIKE` wildcards. The database folder is created `0700` and the file `0600` on Linux and macOS, and lives in your home folder, outside the project.
 
-**Supply chain:** no third-party runtime dependencies (`pypdf` is optional). GitHub Actions run the full test suite on Python 3.9 to 3.13 and CodeQL static analysis on every push.
+**Supply chain:** no third-party runtime dependencies (`pypdf` is optional). GitHub Actions run the full test suite on Python 3.10 to 3.13 and CodeQL static analysis on every push.
 
 ## Running it safely on a network
 
