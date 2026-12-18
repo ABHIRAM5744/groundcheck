@@ -23,7 +23,7 @@ jobs:
           cp groundcheck/*.py _site/groundcheck/
           cp data/* _site/data/
           touch _site/.nojekyll
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v4
         with:
           path: _site
   deploy:
